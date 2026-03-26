@@ -1,72 +1,37 @@
 /* ═══════════════════════════════════════════════════════════
-   SHARE YOUR STORY — Secure Submission Form
+   SHARE YOUR STORY — Email Contact Page
    
-   Strict validation via Zod + React Hook Form.
-   Abstracted server action for future DB drop-in.
+   A premium editorial-style page that directs survivors to
+   share their story via secure email. Opens the user's
+   default mail client (Outlook, etc.) with the recipient
+   pre-filled.
    
-   Sections:
-     1. Safety disclaimer (red alert banner)
-     2. The form (Alias, Optional Email, Story)
-     3. Consent checkbox (mandatory)
-   
-   Validation Rules (STRICT):
-     - Alias: 2–50 characters, required
-     - Email: optional, but if provided must be valid format
-     - Story: 10–5,000 characters, required
-     - Consent: must be checked
+   Design: Full editorial layout with hero, trust signals,
+   step-by-step guidance, and prominent call-to-action.
    ═══════════════════════════════════════════════════════════ */
 
 "use client";
 
 import AnimatedSection from "@/components/AnimatedSection";
-import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import { submitStory } from "@/lib/actions";
-import { zodResolver } from "@hookform/resolvers/zod";
-import { AnimatePresence, motion } from "framer-motion";
+import { motion } from "framer-motion";
 import {
     AlertTriangle,
-    CheckCircle2,
-    Loader2,
-    Lock,
-    Send,
+    ArrowRight,
+    Copy,
+    Check,
+    Mail,
+    Shield,
     ShieldCheck,
+    Lock,
+    EyeOff,
+    Heart,
 } from "lucide-react";
-import { useState } from "react";
-import { useForm } from "react-hook-form";
-import { z } from "zod";
+import Link from "next/link";
+import { useState, useCallback } from "react";
 
-/* ── Validation Schema (STRICT) ────────────────────────── */
-const storySchema = z.object({
-    alias: z
-        .string()
-        .min(2, "Alias must be at least 2 characters.")
-        .max(50, "Alias must be 50 characters or fewer.")
-        .regex(
-            /^[a-zA-Z0-9\s\-_.]+$/,
-            "Alias can only contain letters, numbers, spaces, hyphens, underscores, and periods."
-        ),
-    email: z
-        .string()
-        .email("Please enter a valid email address.")
-        .max(254, "Email must be 254 characters or fewer.")
-        .or(z.literal(""))
-        .optional(),
-    story: z
-        .string()
-        .min(10, "Your story must be at least 10 characters.")
-        .max(5000, "Your story must be 5,000 characters or fewer."),
-    consent: z.literal(true, {
-        errorMap: () => ({
-            message: "You must agree to anonymous publication to submit.",
-        }),
-    }),
-});
-
-type StoryFormData = z.infer<typeof storySchema>;
+/* ── Constants ────────────────────────────────────────── */
+const SUPPORT_EMAIL = "support4revengeporn@proton.me";
+const MAILTO_LINK = `mailto:${SUPPORT_EMAIL}?subject=My%20Story%20%E2%80%94%20Confidential&body=Hello%2C%0A%0AI%20am%20reaching%20out%20to%20share%20my%20story.%20Please%20treat%20this%20message%20with%20the%20utmost%20confidentiality.%0A%0A%5BPlease%20write%20your%20story%20here.%20Remember%3A%20do%20not%20include%20real%20names%2C%20specific%20locations%2C%20or%20identifying%20details%20for%20your%20safety.%5D%0A%0AThank%20you.`;
 
 /* ── Fade variant ──────────────────────────────────────── */
 const fadeUp = {
@@ -78,65 +43,85 @@ const fadeUp = {
     }),
 };
 
+/* ── Trust Signal Data ─────────────────────────────────── */
+const TRUST_SIGNALS = [
+    {
+        icon: Lock,
+        title: "End-to-End Encrypted",
+        description:
+            "ProtonMail uses zero-access encryption. Your message is protected from the moment you send it.",
+    },
+    {
+        icon: EyeOff,
+        title: "Complete Anonymity",
+        description:
+            "You are never required to reveal your identity. Use an alias or remain entirely anonymous.",
+    },
+    {
+        icon: Shield,
+        title: "No Data Stored",
+        description:
+            "We do not operate a database. Your story lives only in secure email — nowhere else.",
+    },
+    {
+        icon: Heart,
+        title: "Handled With Care",
+        description:
+            "Every message is read by a real person who understands. You will never be judged.",
+    },
+];
+
+/* ── Step Data ─────────────────────────────────────────── */
+const STEPS = [
+    {
+        number: "01",
+        title: "Click the button below",
+        description:
+            "Your default email application (Outlook, Gmail, Apple Mail, etc.) will open automatically with our address pre-filled.",
+    },
+    {
+        number: "02",
+        title: "Write your story",
+        description:
+            "Share as much or as little as you are comfortable with. A template is included in the email body to guide you.",
+    },
+    {
+        number: "03",
+        title: "Press send",
+        description:
+            "Your message reaches us through ProtonMail's encrypted servers. It is that simple — and that secure.",
+    },
+];
+
 export default function ShareYourStoryPage() {
-    const [submitState, setSubmitState] = useState<
-        "idle" | "submitting" | "success" | "error"
-    >("idle");
-    const [submitMessage, setSubmitMessage] = useState("");
+    const [copied, setCopied] = useState(false);
 
-    const {
-        register,
-        handleSubmit,
-        formState: { errors },
-        watch,
-        setValue,
-        reset,
-    } = useForm<StoryFormData>({
-        resolver: zodResolver(storySchema),
-        defaultValues: {
-            alias: "",
-            email: "",
-            story: "",
-            consent: undefined,
-        },
-    });
-
-    /* Watch story length for character counter */
-    const storyValue = watch("story", "");
-    const consentValue = watch("consent");
-
-    /* ── Form submission handler ─────────────────────────── */
-    const onSubmit = async (data: StoryFormData) => {
-        setSubmitState("submitting");
-
+    const handleCopyEmail = useCallback(async () => {
         try {
-            const result = await submitStory({
-                alias: data.alias,
-                email: data.email || undefined,
-                story: data.story,
-                consentToPublish: data.consent,
-            });
-
-            if (result.success) {
-                setSubmitState("success");
-                setSubmitMessage(result.message);
-                reset();
-            } else {
-                setSubmitState("error");
-                setSubmitMessage(result.message);
-            }
+            await navigator.clipboard.writeText(SUPPORT_EMAIL);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 2500);
         } catch {
-            setSubmitState("error");
-            setSubmitMessage("An unexpected error occurred. Please try again later.");
+            /* Fallback for older browsers */
+            const textarea = document.createElement("textarea");
+            textarea.value = SUPPORT_EMAIL;
+            textarea.style.position = "fixed";
+            textarea.style.opacity = "0";
+            document.body.appendChild(textarea);
+            textarea.select();
+            document.execCommand("copy");
+            document.body.removeChild(textarea);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 2500);
         }
-    };
+    }, []);
 
     return (
         <>
             {/* ═══════════════════════════════════════════════
           HERO
           ═══════════════════════════════════════════════ */}
-            <section className="section-padding min-h-[45vh] flex flex-col justify-center">
+            <section className="section-padding min-h-[50vh] flex flex-col justify-center">
                 <div className="max-w-4xl mx-auto">
                     <motion.p
                         className="text-xs md:text-sm font-semibold tracking-[0.3em] uppercase text-brand-red mb-6"
@@ -167,8 +152,9 @@ export default function ShareYourStoryPage() {
                         animate="visible"
                         custom={0.3}
                     >
-                        Every story told is a step toward dismantling the silence. Your submission
-                        is anonymous, secure, and handled with the utmost care.
+                        Every story told is a step toward dismantling the silence. Reach
+                        out to us directly — your message is confidential, encrypted, and
+                        handled with the deepest respect.
                     </motion.p>
 
                     <motion.div
@@ -184,41 +170,66 @@ export default function ShareYourStoryPage() {
           SAFETY DISCLAIMER
           ═══════════════════════════════════════════════ */}
             <section className="px-6 md:px-16 lg:px-24 pb-8">
-                <AnimatedSection className="max-w-2xl mx-auto">
+                <AnimatedSection className="max-w-3xl mx-auto">
                     <div className="p-6 md:p-8 bg-brand-red/5 border-2 border-brand-red/30 rounded-lg">
                         <div className="flex items-start gap-4">
-                            <AlertTriangle className="h-7 w-7 text-brand-red shrink-0 mt-0.5" strokeWidth={2} />
+                            <AlertTriangle
+                                className="h-7 w-7 text-brand-red shrink-0 mt-0.5"
+                                strokeWidth={2}
+                            />
                             <div>
                                 <h2 className="text-lg font-serif font-bold text-brand-black mb-2">
                                     Important Safety Information
                                 </h2>
                                 <ul className="space-y-2 text-sm text-brand-black/70 leading-relaxed">
                                     <li className="flex items-start gap-2">
-                                        <span className="text-brand-red font-bold mt-px">•</span>
+                                        <span className="text-brand-red font-bold mt-px">
+                                            •
+                                        </span>
                                         <span>
-                                            <strong className="text-brand-black">Do not</strong> use your real name,
-                                            location, or any identifying details in your submission.
+                                            <strong className="text-brand-black">
+                                                Do not
+                                            </strong>{" "}
+                                            use your real name, location, or any
+                                            identifying details in your message.
                                         </span>
                                     </li>
                                     <li className="flex items-start gap-2">
-                                        <span className="text-brand-red font-bold mt-px">•</span>
+                                        <span className="text-brand-red font-bold mt-px">
+                                            •
+                                        </span>
                                         <span>
-                                            <strong className="text-brand-black">Do not</strong> name your perpetrator
-                                            or include names of any other individuals.
+                                            <strong className="text-brand-black">
+                                                Do not
+                                            </strong>{" "}
+                                            name your perpetrator or include
+                                            names of any other individuals.
                                         </span>
                                     </li>
                                     <li className="flex items-start gap-2">
-                                        <span className="text-brand-red font-bold mt-px">•</span>
+                                        <span className="text-brand-red font-bold mt-px">
+                                            •
+                                        </span>
                                         <span>
-                                            If you are in <strong className="text-brand-red">immediate danger</strong>,
-                                            close this page and call <strong className="text-brand-red">911</strong>.
+                                            If you are in{" "}
+                                            <strong className="text-brand-red">
+                                                immediate danger
+                                            </strong>
+                                            , close this page and call{" "}
+                                            <strong className="text-brand-red">
+                                                911
+                                            </strong>
+                                            .
                                         </span>
                                     </li>
                                     <li className="flex items-start gap-2">
-                                        <span className="text-brand-red font-bold mt-px">•</span>
+                                        <span className="text-brand-red font-bold mt-px">
+                                            •
+                                        </span>
                                         <span>
-                                            Your email is optional and will only be used if we need to follow up.
-                                            It will never be published.
+                                            Consider using a secure or private
+                                            email address when reaching out for
+                                            added protection.
                                         </span>
                                     </li>
                                 </ul>
@@ -229,209 +240,225 @@ export default function ShareYourStoryPage() {
             </section>
 
             {/* ═══════════════════════════════════════════════
-          THE FORM
+          HOW IT WORKS — 3-Step Process
           ═══════════════════════════════════════════════ */}
-            <section className="section-padding pt-8">
-                <AnimatedSection className="max-w-2xl mx-auto">
-                    {/* Security assurance */}
-                    <div className="flex items-center gap-2 mb-8 text-brand-black/40">
-                        <Lock className="h-4 w-4" />
-                        <p className="text-xs font-semibold tracking-widest uppercase">
-                            Secure &amp; Anonymous Submission
+            <section className="section-padding bg-brand-white">
+                <AnimatedSection className="max-w-4xl mx-auto">
+                    <div className="text-center mb-16">
+                        <p className="text-xs md:text-sm font-semibold tracking-[0.3em] uppercase text-brand-red mb-4">
+                            Simple &amp; Secure
                         </p>
+                        <h2 className="text-3xl md:text-4xl font-serif font-bold text-brand-black">
+                            How It Works
+                        </h2>
                     </div>
 
-                    <AnimatePresence mode="wait">
-                        {submitState === "success" ? (
-                            /* ── Success State ────────────────────────── */
-                            <motion.div
-                                key="success"
-                                initial={{ opacity: 0, scale: 0.95 }}
-                                animate={{ opacity: 1, scale: 1 }}
-                                exit={{ opacity: 0, scale: 0.95 }}
-                                className="py-20 text-center"
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-8 lg:gap-12">
+                        {STEPS.map((step, index) => (
+                            <AnimatedSection
+                                key={step.number}
+                                delay={index * 0.15}
                             >
-                                <CheckCircle2 className="h-16 w-16 text-green-600 mx-auto mb-6" strokeWidth={1.5} />
-                                <h2 className="text-2xl md:text-3xl font-serif font-bold text-brand-black mb-4">
-                                    Thank You for Your Courage
-                                </h2>
-                                <p className="text-base text-brand-black/60 leading-relaxed max-w-md mx-auto mb-8">
-                                    {submitMessage}
-                                </p>
-                                <Button
-                                    variant="outline"
-                                    onClick={() => setSubmitState("idle")}
-                                    className="text-sm uppercase tracking-wide"
-                                >
-                                    Submit Another Story
-                                </Button>
-                            </motion.div>
-                        ) : (
-                            /* ── Form State ──────────────────────────── */
-                            <motion.form
-                                key="form"
-                                initial={{ opacity: 0 }}
-                                animate={{ opacity: 1 }}
-                                exit={{ opacity: 0 }}
-                                onSubmit={handleSubmit(onSubmit)}
-                                className="space-y-8"
-                                noValidate
-                            >
-                                {/* Error banner */}
-                                {submitState === "error" && (
-                                    <motion.div
-                                        initial={{ opacity: 0, y: -10 }}
-                                        animate={{ opacity: 1, y: 0 }}
-                                        className="p-4 bg-brand-red/5 border border-brand-red/30 rounded-md"
-                                    >
-                                        <p className="text-sm text-brand-red font-medium">{submitMessage}</p>
-                                    </motion.div>
-                                )}
-
-                                {/* ── Alias Field ────────────────────────── */}
-                                <div className="space-y-2">
-                                    <Label htmlFor="alias">
-                                        Alias <span className="text-brand-red">*</span>
-                                    </Label>
-                                    <Input
-                                        id="alias"
-                                        placeholder="Choose a pseudonym (e.g., Survivor2024, AnonymousWarrior)"
-                                        maxLength={50}
-                                        {...register("alias")}
-                                        aria-invalid={!!errors.alias}
-                                        aria-describedby={errors.alias ? "alias-error" : undefined}
-                                    />
-                                    {errors.alias && (
-                                        <p id="alias-error" className="text-sm text-brand-red font-medium" role="alert">
-                                            {errors.alias.message}
-                                        </p>
-                                    )}
-                                    <p className="text-xs text-brand-black/30">
-                                        2–50 characters. Letters, numbers, spaces, hyphens, underscores, and periods only.
+                                <div className="relative text-center md:text-left">
+                                    {/* Step number */}
+                                    <span className="block font-serif font-black text-6xl md:text-7xl text-brand-red/10 leading-none mb-4">
+                                        {step.number}
+                                    </span>
+                                    <h3 className="text-lg md:text-xl font-serif font-bold text-brand-black mb-3">
+                                        {step.title}
+                                    </h3>
+                                    <p className="text-sm md:text-base text-brand-black/60 leading-relaxed">
+                                        {step.description}
                                     </p>
-                                </div>
 
-                                {/* ── Email Field (Optional) ──────────────── */}
-                                <div className="space-y-2">
-                                    <Label htmlFor="email">
-                                        Email <span className="text-brand-black/30 font-normal">(optional)</span>
-                                    </Label>
-                                    <Input
-                                        id="email"
-                                        type="email"
-                                        placeholder="Only if you'd like us to follow up (never published)"
-                                        maxLength={254}
-                                        {...register("email")}
-                                        aria-invalid={!!errors.email}
-                                        aria-describedby={errors.email ? "email-error" : undefined}
-                                    />
-                                    {errors.email && (
-                                        <p id="email-error" className="text-sm text-brand-red font-medium" role="alert">
-                                            {errors.email.message}
-                                        </p>
-                                    )}
-                                </div>
-
-                                {/* ── Story Field ─────────────────────────── */}
-                                <div className="space-y-2">
-                                    <div className="flex items-center justify-between">
-                                        <Label htmlFor="story">
-                                            Your Story <span className="text-brand-red">*</span>
-                                        </Label>
-                                        <span
-                                            className={`text-xs font-medium transition-colors ${storyValue.length > 4800
-                                                    ? "text-brand-red"
-                                                    : storyValue.length > 4000
-                                                        ? "text-yellow-600"
-                                                        : "text-brand-black/30"
-                                                }`}
-                                        >
-                                            {storyValue.length.toLocaleString()} / 5,000
-                                        </span>
-                                    </div>
-                                    <Textarea
-                                        id="story"
-                                        placeholder="Share your experience in your own words. Remember: do not include real names, specific locations, or identifying details."
-                                        rows={8}
-                                        maxLength={5000}
-                                        {...register("story")}
-                                        aria-invalid={!!errors.story}
-                                        aria-describedby={errors.story ? "story-error" : "story-hint"}
-                                    />
-                                    {errors.story ? (
-                                        <p id="story-error" className="text-sm text-brand-red font-medium" role="alert">
-                                            {errors.story.message}
-                                        </p>
-                                    ) : (
-                                        <p id="story-hint" className="text-xs text-brand-black/30">
-                                            Minimum 10 characters. Maximum 5,000 characters.
-                                        </p>
-                                    )}
-                                </div>
-
-                                {/* ── Consent Checkbox ────────────────────── */}
-                                <div className="space-y-2">
-                                    <div className="flex items-start gap-3 p-5 border-2 border-brand-black/10 rounded-lg hover:border-brand-black/20 transition-colors">
-                                        <Checkbox
-                                            id="consent"
-                                            checked={consentValue === true}
-                                            onCheckedChange={(checked) => {
-                                                setValue("consent", checked === true ? true : (undefined as unknown as true), {
-                                                    shouldValidate: true,
-                                                });
-                                            }}
-                                            aria-describedby={errors.consent ? "consent-error" : undefined}
+                                    {/* Connector line (hidden on mobile, hidden on last item) */}
+                                    {index < STEPS.length - 1 && (
+                                        <div
+                                            className="hidden md:block absolute top-8 -right-6 lg:-right-8 w-8 lg:w-12 h-px bg-brand-red/20"
+                                            aria-hidden="true"
                                         />
-                                        <Label
-                                            htmlFor="consent"
-                                            className="text-sm text-brand-black/70 leading-relaxed cursor-pointer font-normal"
-                                        >
-                                            I understand that my submission may be published anonymously on this
-                                            website to help other survivors. I confirm that I have not included any
-                                            real names, specific locations, or identifying information in my story.{" "}
-                                            <span className="text-brand-red font-semibold">Required *</span>
-                                        </Label>
-                                    </div>
-                                    {errors.consent && (
-                                        <p id="consent-error" className="text-sm text-brand-red font-medium" role="alert">
-                                            {errors.consent.message}
-                                        </p>
                                     )}
                                 </div>
+                            </AnimatedSection>
+                        ))}
+                    </div>
+                </AnimatedSection>
+            </section>
 
-                                {/* ── Submit Button ───────────────────────── */}
-                                <div className="pt-4">
-                                    <Button
-                                        type="submit"
-                                        disabled={submitState === "submitting"}
-                                        variant="destructive"
-                                        size="lg"
-                                        className="w-full sm:w-auto text-sm uppercase tracking-wide"
-                                    >
-                                        {submitState === "submitting" ? (
-                                            <>
-                                                <Loader2 className="h-4 w-4 animate-spin mr-2" />
-                                                Submitting Securely…
-                                            </>
-                                        ) : (
-                                            <>
-                                                <Send className="h-4 w-4 mr-2" />
-                                                Submit Your Story
-                                            </>
-                                        )}
-                                    </Button>
-                                </div>
+            {/* ═══════════════════════════════════════════════
+          PRIMARY CTA — The Email Button
+          ═══════════════════════════════════════════════ */}
+            <section className="section-padding">
+                <AnimatedSection className="max-w-3xl mx-auto">
+                    <div className="text-center">
+                        <div className="mb-10">
+                            <h2 className="text-3xl md:text-4xl font-serif font-bold text-brand-black mb-4">
+                                Ready When You Are
+                            </h2>
+                            <p className="text-base md:text-lg text-brand-black/60 leading-relaxed max-w-xl mx-auto">
+                                There is no rush and no pressure. When you are
+                                ready, your story will be received with care.
+                            </p>
+                        </div>
 
-                                {/* Security footer */}
-                                <div className="flex items-center gap-2 pt-4 text-brand-black/25">
-                                    <ShieldCheck className="h-4 w-4" />
-                                    <p className="text-xs">
-                                        Your submission is processed securely. We never share personal information.
-                                    </p>
+                        {/* Main CTA Button */}
+                        <a
+                            href={MAILTO_LINK}
+                            id="share-story-cta"
+                            className="group inline-flex items-center gap-3 px-10 py-5 bg-brand-black text-white font-semibold text-sm md:text-base tracking-wide uppercase rounded-md hover:bg-brand-red transition-all duration-300 focus-visible:ring-2 focus-visible:ring-brand-red focus-visible:ring-offset-2 shadow-lg hover:shadow-xl hover:-translate-y-0.5"
+                        >
+                            <Mail className="h-5 w-5 transition-transform duration-300 group-hover:scale-110" />
+                            Open Email &amp; Share Your Story
+                            <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
+                        </a>
+
+                        {/* Email address display + copy */}
+                        <div className="mt-8 flex flex-col items-center gap-3">
+                            <p className="text-xs text-brand-black/40 uppercase tracking-widest font-semibold">
+                                Or email us directly at
+                            </p>
+                            <div className="inline-flex items-center gap-2 px-5 py-3 bg-brand-black/[0.03] border border-brand-black/10 rounded-md">
+                                <Mail className="h-4 w-4 text-brand-red shrink-0" />
+                                <span className="text-sm md:text-base font-medium text-brand-black tracking-wide select-all">
+                                    {SUPPORT_EMAIL}
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={handleCopyEmail}
+                                    className="ml-2 p-1.5 rounded-md text-brand-black/40 hover:text-brand-red hover:bg-brand-red/5 transition-all duration-200 focus-visible:ring-2 focus-visible:ring-brand-red focus-visible:ring-offset-1"
+                                    aria-label="Copy email address to clipboard"
+                                    title="Copy email address"
+                                >
+                                    {copied ? (
+                                        <Check className="h-4 w-4 text-green-600" />
+                                    ) : (
+                                        <Copy className="h-4 w-4" />
+                                    )}
+                                </button>
+                            </div>
+                            {/* Copy confirmation */}
+                            <div
+                                className={`text-xs font-medium transition-all duration-300 ${
+                                    copied
+                                        ? "text-green-600 opacity-100 translate-y-0"
+                                        : "text-transparent opacity-0 -translate-y-1"
+                                }`}
+                                aria-live="polite"
+                            >
+                                ✓ Copied to clipboard
+                            </div>
+                        </div>
+                    </div>
+                </AnimatedSection>
+            </section>
+
+            {/* ═══════════════════════════════════════════════
+          TRUST SIGNALS — Security & Privacy Grid
+          ═══════════════════════════════════════════════ */}
+            <section className="section-padding bg-brand-white">
+                <AnimatedSection className="max-w-4xl mx-auto">
+                    <div className="text-center mb-16">
+                        <p className="text-xs md:text-sm font-semibold tracking-[0.3em] uppercase text-brand-red mb-4">
+                            Your Safety First
+                        </p>
+                        <h2 className="text-3xl md:text-4xl font-serif font-bold text-brand-black">
+                            Why Email Is the Safest Way
+                        </h2>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-8 lg:gap-10">
+                        {TRUST_SIGNALS.map((signal, index) => (
+                            <AnimatedSection
+                                key={signal.title}
+                                delay={index * 0.1}
+                            >
+                                <div className="flex items-start gap-5 p-6 md:p-8 border-2 border-brand-black/[0.06] rounded-lg hover:border-brand-red/30 transition-colors duration-300">
+                                    <div className="shrink-0 w-12 h-12 flex items-center justify-center rounded-full bg-brand-red/[0.06]">
+                                        <signal.icon
+                                            className="h-5 w-5 text-brand-red"
+                                            strokeWidth={1.8}
+                                        />
+                                    </div>
+                                    <div>
+                                        <h3 className="text-base md:text-lg font-serif font-bold text-brand-black mb-2">
+                                            {signal.title}
+                                        </h3>
+                                        <p className="text-sm text-brand-black/60 leading-relaxed">
+                                            {signal.description}
+                                        </p>
+                                    </div>
                                 </div>
-                            </motion.form>
-                        )}
-                    </AnimatePresence>
+                            </AnimatedSection>
+                        ))}
+                    </div>
+                </AnimatedSection>
+            </section>
+
+            {/* ═══════════════════════════════════════════════
+          EDITORIAL QUOTE + SECONDARY CTA
+          ═══════════════════════════════════════════════ */}
+            <section className="section-padding">
+                <AnimatedSection className="max-w-3xl mx-auto text-center">
+                    <blockquote className="editorial-quote text-left md:text-center border-l-4 md:border-l-0 md:border-t-4 md:border-brand-red md:pt-8 md:pl-0">
+                        &ldquo;Silence protects the perpetrator. Every story
+                        told shifts the weight of shame back to where it
+                        belongs.&rdquo;
+                    </blockquote>
+
+                    <div className="mt-12 flex flex-col items-center gap-4">
+                        <a
+                            href={MAILTO_LINK}
+                            className="inline-flex items-center gap-2 px-8 py-4 border-2 border-brand-black text-brand-black font-semibold text-sm tracking-wide uppercase rounded-md hover:bg-brand-black hover:text-white transition-colors duration-300 focus-visible:ring-2 focus-visible:ring-brand-red focus-visible:ring-offset-2"
+                        >
+                            <Mail className="h-4 w-4" />
+                            Send Us Your Story
+                            <ArrowRight className="h-4 w-4" />
+                        </a>
+                    </div>
+
+                    {/* Security footer */}
+                    <div className="flex items-center justify-center gap-2 mt-10 text-brand-black/25">
+                        <ShieldCheck className="h-4 w-4" />
+                        <p className="text-xs">
+                            All communications are secured via ProtonMail
+                            end-to-end encryption.
+                        </p>
+                    </div>
+                </AnimatedSection>
+            </section>
+
+            {/* ═══════════════════════════════════════════════
+          BOTTOM NAV — Continue Exploring
+          ═══════════════════════════════════════════════ */}
+            <section className="px-6 md:px-16 lg:px-24 pb-16 md:pb-24">
+                <AnimatedSection className="max-w-3xl mx-auto">
+                    <div className="border-t-2 border-brand-black/10 pt-12">
+                        <p className="text-xs font-semibold tracking-[0.3em] uppercase text-brand-black/40 mb-6 text-center">
+                            Continue Exploring
+                        </p>
+                        <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
+                            <Link
+                                href="/find-support"
+                                className="inline-flex items-center gap-2 text-sm font-semibold text-brand-black/60 hover:text-brand-red transition-colors duration-300"
+                            >
+                                Find Support Resources
+                                <ArrowRight className="h-4 w-4" />
+                            </Link>
+                            <span
+                                className="hidden sm:block text-brand-black/20"
+                                aria-hidden="true"
+                            >
+                                |
+                            </span>
+                            <Link
+                                href="/know-the-law"
+                                className="inline-flex items-center gap-2 text-sm font-semibold text-brand-black/60 hover:text-brand-red transition-colors duration-300"
+                            >
+                                Know Your Rights
+                                <ArrowRight className="h-4 w-4" />
+                            </Link>
+                        </div>
+                    </div>
                 </AnimatedSection>
             </section>
         </>
